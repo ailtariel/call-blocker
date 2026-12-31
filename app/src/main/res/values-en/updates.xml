@@ -1,0 +1,25 @@
+<resources>
+    <string name="update_about">About</string>
+    <string name="update_installed">Installed version  %1$s</string>
+    <string name="update_version">Version %1$s is available</string>
+    <string name="update_busy">Working…</string>
+    <string name="update_current">Already up to date</string>
+    <string name="update_available">An update is available</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_install">Update now</string>
+    <string name="update_later">Later</string>
+    <string name="update_description">Checks GitHub at startup and hourly. Android asks before installing. Caller lookup has a separate network setting.</string>
+    <string name="update_access">Private repository access</string>
+    <string name="update_token_note">Only private repositories require a token. Grant read-only Contents access to ailtariel/call-blocker alone. The device encrypts the token locally.</string>
+    <string name="update_replace">Replace token</string>
+    <string name="update_remove">Remove token</string>
+    <string name="update_add">Set token</string>
+    <string name="update_saved">Access changed. Check for updates again.</string>
+    <string name="update_token_failed">Cannot save access. Check token format and device keystore.</string>
+    <string name="update_unauthorized">GitHub rejected the token. Replace it in About.</string>
+    <string name="update_denied">GitHub denied access. Check repository permissions or retry later.</string>
+    <string name="update_missing">Release unavailable. For private repositories, configure a read-only token in About.</string>
+    <string name="update_invalid">The package failed version, signer or integrity checks. Installation stopped.</string>
+    <string name="update_check_failed">Cannot read the GitHub release. Check the network and release metadata.</string>
+    <string name="update_install_failed">Cannot download or open the APK. Check connectivity, storage and install permissions.</string>
+</resources>

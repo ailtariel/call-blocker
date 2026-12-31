@@ -1,0 +1,112 @@
+name: Android APK Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Install Android and Blood toolchains
+        run: |
+          sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;29.0.14206865'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/blood"
+          cd "$RUNNER_TEMP/blood"
+          curl -fsSL --retry 3 https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-linux-x86_64.tar.gz -o compiler.tar.gz
+          echo '6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b  compiler.tar.gz' | sha256sum -c -
+          tar -xzf compiler.tar.gz
+          echo "$PWD" >> "$GITHUB_PATH"
+          clang --version
+      - name: Check native rules
+        working-directory: engine
+        run: |
+          blood check
+          blood test
+      - name: Build, test and lint
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+      - name: Upload debug APK
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CallGuard-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - name: Build update-enabled release
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9][0-9A-Za-z._-]*$ ]] || { echo 'Expected a tag such as v1.2.3' >&2; exit 1; }
+          ./gradlew --no-daemon assembleRelease -PVERSION_NAME="${GITHUB_REF_NAME#v}" -PVERSION_CODE="$GITHUB_RUN_NUMBER" -PENABLE_APP_UPDATE=true
+      - name: Stage release APK
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-apk
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          retention-days: 1
+          if-no-files-found: error
+
+  release-apk:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-apk
+      - name: Sign and verify APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then echo "::error::Missing signing secret $name"; exit 1; fi
+          done
+          sdkmanager 'build-tools;35.0.0'
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          keystore="$RUNNER_TEMP/release.keystore"
+          trap 'rm -f "$keystore"' EXIT
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          signed="CallGuard-$GITHUB_REF_NAME.apk"
+          "$tools/zipalign" -f -P 16 4 app-release-unsigned.apk aligned.apk
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$signed" aligned.apk
+          "$tools/apksigner" verify --verbose "$signed"
+          "$tools/zipalign" -c -P 16 4 "$signed"
+          sha256sum "$signed" > "$signed.sha256"
+      - name: Publish verified APK and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          signed="CallGuard-$GITHUB_REF_NAME.apk"
+          gh release create "$GITHUB_REF_NAME" "$signed" "$signed.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "CallGuard ${GITHUB_REF_NAME#v}" \
+            --notes "Android ARM64 APK for $GITHUB_REF_NAME."

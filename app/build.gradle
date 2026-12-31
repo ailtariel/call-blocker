@@ -1,0 +1,98 @@
+plugins {
+    id 'com.android.application' version '8.13.0'
+    id 'org.jetbrains.kotlin.android' version '2.2.21'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.2.21'
+}
+android {
+    namespace 'dev.callguard'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'dev.callguard'
+        minSdk 29
+        targetSdk 36
+        versionCode providers.gradleProperty('VERSION_CODE').getOrElse('1').toInteger()
+        versionName providers.gradleProperty('VERSION_NAME').getOrElse('0.1.0')
+        buildConfigField 'boolean', 'ENABLE_APP_UPDATE', 'false'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    buildTypes {
+        release {
+            if (providers.gradleProperty('ENABLE_APP_UPDATE').getOrElse('false') == 'true') {
+                buildConfigField 'boolean', 'ENABLE_APP_UPDATE', 'true'
+            }
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildFeatures { compose true; buildConfig true }
+    sourceSets.main.jniLibs.srcDir layout.buildDirectory.dir('native')
+}
+kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
+dependencies {
+    implementation 'androidx.activity:activity-compose:1.11.0'
+    implementation 'androidx.compose.material3:material3:1.4.0'
+    testImplementation 'junit:junit:4.13.2'
+}
+
+def win = System.getProperty('os.name').startsWith('Windows')
+def suffix = win ? '.exe' : ''
+def local = System.getenv('LOCALAPPDATA')
+def blood = System.getenv('BLOOD_BIN') ?: (win ? "$local/Programs/Blood/bin/blood.exe" : 'blood')
+def engine = rootProject.file('engine')
+def nativeOut = layout.buildDirectory.dir('native/arm64-v8a').get().asFile
+def header = layout.buildDirectory.file('headers/engine.h').get().asFile
+def sdk = android.sdkDirectory
+def ndk = file(System.getenv('ANDROID_NDK_HOME') ?: new File(sdk, 'ndk/android-ndk-r29'))
+def platform = win ? 'windows' : (System.getProperty('os.name').contains('Mac') ? 'darwin' : 'linux')
+def clang = new File(ndk, "toolchains/llvm/prebuilt/${platform}-x86_64/bin/clang${suffix}")
+def sources = fileTree(engine) { include '*.blood' }
+def compileEngine = tasks.register('compileBlood', Exec) {
+    inputs.files(sources)
+    outputs.files(header, new File(nativeOut, 'libengine.so'))
+    workingDir engine
+    environment 'ANDROID_NDK_HOME', ndk
+    doFirst { nativeOut.mkdirs(); header.parentFile.mkdirs() }
+    commandLine blood, 'build', '--target', 'android-arm64', '--emit', 'cdylib',
+        '--emit-header', header, '-o', new File(nativeOut, 'libengine.so')
+}
+def bridge = tasks.register('compileBridge', Exec) {
+    dependsOn compileEngine
+    inputs.files(new File(engine, 'bridge.c'), header, new File(nativeOut, 'libengine.so'))
+    outputs.file(new File(nativeOut, 'libguard.so'))
+    workingDir engine
+    commandLine clang, '--target=aarch64-linux-android29', '-shared', '-fPIC', '-O2',
+        '-Wl,-z,defs,-z,max-page-size=16384,-soname,libguard.so', '-I', header.parentFile,
+        'bridge.c', '-L', nativeOut, '-lengine', '-o', new File(nativeOut, 'libguard.so')
+}
+tasks.named('preBuild').configure { dependsOn bridge }
+
+// Exercise the same exported ABI on the development host.
+def host = layout.buildDirectory.dir('host').get().asFile
+def llvm = System.getenv('BLOOD_LLVM_BIN') ?: "$local/Programs/Blood-LLVM-23.1.7/bin"
+def jdk = System.getProperty('java.home')
+def hostEngine = tasks.register('hostBlood', Exec) {
+    inputs.files(sources)
+    outputs.files(new File(host, 'engine.h'), new File(host, System.mapLibraryName('engine')))
+    workingDir engine
+    doFirst { host.mkdirs() }
+    if (win) environment 'PATH', llvm + ';' + System.getenv('PATH')
+    commandLine blood, 'build', '--emit', 'cdylib', '--emit-header', new File(host, 'engine.h'),
+        '-o', new File(host, System.mapLibraryName('engine'))
+}
+def hostBridge = tasks.register('hostBridge', Exec) {
+    dependsOn hostEngine
+    workingDir host
+    inputs.files(new File(engine, 'bridge.c'), hostEngine)
+    outputs.file(new File(host, System.mapLibraryName('guard')))
+    def flags = win ? ['engine.lib', '-fuse-ld=lld'] : ['-fPIC', '-L.', '-lengine', '-Wl,-rpath,' + (platform == 'darwin' ? '@loader_path' : '$ORIGIN')]
+    commandLine ([win ? "$llvm/clang.exe" : 'clang', '-shared', '-I.', "-I$jdk/include",
+        "-I$jdk/include/" + (win ? 'win32' : platform), new File(engine, 'bridge.c'),
+        '-o', System.mapLibraryName('guard')] + flags)
+}
+tasks.withType(Test).configureEach {
+    dependsOn hostBridge
+    systemProperty 'java.library.path', host.absolutePath
+    if (win) environment 'PATH', host.absolutePath + ';' + System.getenv('PATH')
+}
