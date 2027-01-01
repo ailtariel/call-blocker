@@ -46,9 +46,9 @@ internal fun selectUpdate(current: String, tag: String, draft: Boolean, prerelea
 internal class UpdateFailure(val messageId: Int) : IOException()
 
 internal class GitHubUpdates(private val context: Context) {
-    val token = ProtectedToken(context.getSharedPreferences("github-updates", Context.MODE_PRIVATE), "github-updates")
-
     fun check(): Update? {
+        // Retire the encrypted repository credential from pre-public builds.
+        context.deleteSharedPreferences("github-updates")
         val json = request("$API/releases/latest", false) { JSONObject(it.bufferedReader().readText()) }
         val list = json.optJSONArray("assets")
         val assets = buildList {
@@ -81,15 +81,10 @@ internal class GitHubUpdates(private val context: Context) {
                 connection.connectTimeout = 15000
                 connection.readTimeout = 30000
                 connection.setRequestProperty("Accept", if (asset) "application/octet-stream" else "application/vnd.github+json")
-                // Asset downloads may redirect to signed storage URLs. Never forward credentials.
-                if (url.host == "api.github.com" && url.path.startsWith("/repos/$REPOSITORY/")) {
-                    token.read()?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
-                }
                 when (connection.responseCode) {
                     200 -> return connection.inputStream.use(read)
                     301, 302, 303, 307, 308 -> url = URL(url, connection.getHeaderField("Location") ?: throw IOException())
-                    401 -> throw UpdateFailure(R.string.update_unauthorized)
-                    403, 429 -> throw UpdateFailure(R.string.update_denied)
+                    401, 403, 429 -> throw UpdateFailure(R.string.update_denied)
                     404 -> throw UpdateFailure(R.string.update_missing)
                     else -> throw IOException("HTTP ${connection.responseCode}")
                 }
@@ -105,7 +100,7 @@ internal class GitHubUpdates(private val context: Context) {
         val asset = requireNotNull(update.apk)
         val directory = File(context.cacheDir, "app-updates")
         if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Cannot create APK cache")
-        val cached = File(directory, "callguard-${update.version}.apk")
+        val cached = File(directory, "call-blocker-${update.version}.apk")
         val expected = asset.digest ?: update.checksum?.let { checksum ->
             request(checksum.url, true) { it.bufferedReader().readLine()?.trim()?.take(64).orEmpty() }
         }
@@ -117,7 +112,7 @@ internal class GitHubUpdates(private val context: Context) {
             if (!temp.renameTo(cached)) throw IOException("Cannot save APK")
             return cached
         } finally {
-            if (temp.exists() && !temp.delete()) android.util.Log.w("CallGuard", "Cannot remove incomplete update")
+            if (temp.exists() && !temp.delete()) android.util.Log.w("call blocker", "Cannot remove incomplete update")
         }
     }
 

@@ -41,6 +41,7 @@ import java.util.Date
         val existing = config.libraries.any { it.id == lib.id }
         var name by remember { mutableStateOf(lib.name) }
         var allow by remember { mutableStateOf(lib.allow) }
+        var region by remember { mutableStateOf(profile.region) }
         var rules by remember { mutableStateOf(lib.patterns.joinToString("\n")) }
         var error by remember { mutableStateOf("") }
         var pending by remember { mutableStateOf<Library?>(null) }
@@ -54,16 +55,20 @@ import java.util.Date
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(name, { name = it.take(30) }, label = { Text("规则库名称") }, singleLine = true)
                     Choices(listOf("黑名单", "白名单"), if (allow) 1 else 0) { allow = it == 1 }
+                    if (profile.dualRegion) {
+                        Note("本次输入的本地号码归属")
+                        Choices(Region.entries.map { it.label }, region.ordinal) { region = Region.entries[it] }
+                    }
                     OutlinedTextField(rules, { rules = it }, label = { Text("每行一条规则") },
                         placeholder = { Text("+97150123????\n+8617[0-2]*\n*8888") }, minLines = 4, maxLines = 8)
-                    Note("* 任意位，? 一位，[025] 枚举，[0-5] 范围。未带区号按 +${profile.region.code} 保存。")
+                    Note("* 任意位，? 一位，[025] 枚举，[0-5] 范围。未带区号按 +${region.code} 保存。")
                     if (error.isNotEmpty()) Note(error, true)
                 }
             },
             confirmButton = { TextButton(onClick = {
                 try {
                     require(name.isNotBlank() && config.libraries.none { it.id != lib.id && it.name == name.trim() }) { "请输入不重复的名称" }
-                    val patterns = rules.lineSequence().filter { it.isNotBlank() }.map { Numbers.pattern(it, profile.region) }.distinct().toList()
+                    val patterns = rules.lineSequence().filter { it.isNotBlank() }.map { Numbers.pattern(it, region) }.distinct().toList()
                     val next = lib.copy(name = name.trim(), allow = allow, patterns = patterns)
                     if (patterns.any { '*' in it && it.count(Char::isDigit) < 5 || '?' in it && it.count(Char::isDigit) < 4 })
                         pending = next else submit(next)
@@ -79,7 +84,7 @@ import java.util.Date
     }
 }
 
-private fun stamp(millis: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(millis))
+fun stamp(millis: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(millis))
 
 @Composable private fun Counts(feed: Feed) {
     Text("共 ${feed.count} 条    +971  ·  ${feed.ae}    +86  ·  ${feed.cn}")
@@ -149,25 +154,4 @@ private fun stamp(millis: Long) = DateFormat.getDateTimeInstance(DateFormat.SHOR
                 dismissButton = { TextButton(onClick = { dialog = "" }) { Text("取消") } })
         }
     }
-}
-
-@Composable fun History(events: List<Event>, refresh: () -> Unit, clear: () -> Unit) {
-    var confirm by remember { mutableStateOf(false) }
-    Panel {
-        Title("最近筛选")
-        Note("仅在本机保留最近 100 条，用号码尾号显示。Android 未交给应用的来电不会出现在这里。")
-        Row {
-            TextButton(onClick = refresh) { Text("刷新") }
-            if (events.isNotEmpty()) TextButton(onClick = { confirm = true }) { Text("清空记录", color = Rust) }
-        }
-    }
-    if (events.isEmpty()) Panel { Note("暂无筛选记录") }
-    else Panel {
-        events.forEachIndexed { i, event ->
-            if (i > 0) HorizontalDivider(Modifier.padding(vertical = 6.dp))
-            Note(stamp(event.time))
-            Text(event.message)
-        }
-    }
-    if (confirm) Confirm("清空本机筛选记录？", { confirm = false }) { confirm = false; clear() }
 }

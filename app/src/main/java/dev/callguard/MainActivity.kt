@@ -49,6 +49,7 @@ class MainActivity : ComponentActivity() {
     private var held by mutableStateOf(false)
     private var priority by mutableStateOf(false)
     private var contacts by mutableStateOf(false)
+    private var historyRevision by mutableIntStateOf(0)
     private var events by mutableStateOf(listOf<Event>())
     private var feeds by mutableStateOf(listOf<Feed>())
     private var hasToken by mutableStateOf(false)
@@ -77,6 +78,7 @@ class MainActivity : ComponentActivity() {
             roles.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)
         priority = getSystemService(android.app.NotificationManager::class.java).currentInterruptionFilter ==
             android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY
+        historyRevision++
         contacts = contactsGranted()
         if (!busy) runTask {}
     }
@@ -98,7 +100,7 @@ class MainActivity : ComponentActivity() {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                android.util.Log.e("CallGuard", "Operation failed: ${e.javaClass.simpleName}")
+                android.util.Log.e("call blocker", "Operation failed: ${e.javaClass.simpleName}")
                 failure = when (e) {
                     is ProviderError, is IllegalArgumentException, is IllegalStateException -> e.message ?: "操作未完成"
                     is IOException -> "无法读取文件或下载数据，请检查文件和网络连接"
@@ -113,6 +115,12 @@ class MainActivity : ComponentActivity() {
     private data class Snapshot(val config: Config, val events: List<Event>, val feeds: List<Feed>, val configured: Boolean)
 
     private fun save(next: Config) = runTask { store.save(next) }
+
+    private fun changeList(change: ListChange, allow: Boolean) {
+        val label = if (allow) "白名单" else "黑名单"
+        val message = if (change.added) "已加入$label" else "已从${label}移出"
+        runTask(message) { store.save(change.next) }
+    }
 
     @Composable private fun Home() {
         var page by remember { mutableIntStateOf(0) }
@@ -153,7 +161,7 @@ class MainActivity : ComponentActivity() {
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding)) {
                 Row(Modifier.fillMaxWidth().padding(20.dp, 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (page == 0) "静筛" else tabs[page], fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                    Text(if (page == 0) getString(R.string.app_name) else tabs[page], fontSize = 26.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.weight(1f))
                     Text(when { !held -> "○  未启用筛选"; priority -> "●  优先勿扰 · 系统处理"; else -> "●  筛选服务已启用" }, fontSize = 13.sp,
                         color = if (held) Pine else Rust)
@@ -161,7 +169,9 @@ class MainActivity : ComponentActivity() {
 
                 val state = config
                 if (state != null) key(page) {
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp, 4.dp),
+                    if (page == 3) History(state, events, historyRevision,
+                        { historyRevision++; runTask {} }, { runTask { store.clearEvents() } }, ::changeList)
+                    else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp, 4.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         when (page) {
                             0 -> Dashboard(state, held, contacts, {
@@ -179,7 +189,6 @@ class MainActivity : ComponentActivity() {
                                 { runTask("PhoneBlock 同步完成") { provider.sync() } },
                                 { runTask("已清除导入库") { store.update("file", true) { 0L } } })
                             4 -> updates?.let { About(it) }
-                            3 -> History(events, { runTask {} }, { runTask { store.clearEvents() } })
                         }
                         Spacer(Modifier.height(10.dp))
                     }

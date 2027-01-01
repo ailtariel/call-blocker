@@ -6,12 +6,9 @@ import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
-import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -23,8 +20,6 @@ internal class Updates(app: Application) : AndroidViewModel(app) {
         private set
     var prompt by mutableStateOf(false)
     var working by mutableStateOf(false)
-        private set
-    var configured by mutableStateOf(source.token.configured)
         private set
     private var firstCheck = true
     private var nextCheck = 0L
@@ -42,7 +37,7 @@ internal class Updates(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w("CallGuard", "Update operation failed: ${e.javaClass.simpleName}")
+                Log.w("call blocker", "Update operation failed: ${e.javaClass.simpleName}")
                 if (!automatic) message((e as? UpdateFailure)?.messageId ?: errorId)
             } finally {
                 working = false
@@ -83,13 +78,6 @@ internal class Updates(app: Application) : AndroidViewModel(app) {
 
     fun check() = run(false, R.string.update_check_failed) { checkNow(false) }
 
-    fun setToken(token: String) = run(false, R.string.update_token_failed) {
-        withContext(Dispatchers.IO) { source.token.saveToken(token) }
-        configured = source.token.configured
-        pending = null
-        message(R.string.update_saved)
-    }
-
     fun install() = run(false, R.string.update_install_failed) {
         val app = getApplication<Application>()
         val release = requireNotNull(pending)
@@ -128,9 +116,8 @@ internal class Updates(app: Application) : AndroidViewModel(app) {
 
 @Composable internal fun About(updates: Updates) {
     val pending = updates.pending
-    var edit by remember { mutableStateOf(false) }
     Panel {
-        Title("静筛 · CallGuard")
+        Title(stringResource(R.string.app_name))
         Text(stringResource(R.string.update_installed, BuildConfig.VERSION_NAME))
         if (pending != null) Note(stringResource(R.string.update_version, pending.version))
         Button(onClick = { if (pending == null) updates.check() else updates.install() },
@@ -142,31 +129,5 @@ internal class Updates(app: Application) : AndroidViewModel(app) {
             })
         }
         Note(stringResource(R.string.update_description))
-    }
-    Panel {
-        Title(stringResource(R.string.update_access))
-        Note(stringResource(R.string.update_token_note))
-        Row {
-            TextButton(onClick = { edit = true }, enabled = !updates.working) {
-                Text(stringResource(if (updates.configured) R.string.update_replace else R.string.update_add))
-            }
-            if (updates.configured) TextButton(onClick = { updates.setToken("") }, enabled = !updates.working) {
-                Text(stringResource(R.string.update_remove))
-            }
-        }
-    }
-    if (edit) {
-        var value by remember { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { edit = false }, title = { Text(stringResource(R.string.update_access)) },
-            text = {
-                OutlinedTextField(value, { value = it }, Modifier.fillMaxWidth(), singleLine = true,
-                    label = { Text("GitHub · Contents: Read") }, visualTransformation = PasswordVisualTransformation())
-            },
-            confirmButton = {
-                TextButton(onClick = { updates.setToken(value); edit = false }, enabled = value.isNotBlank() && !updates.working) {
-                    Text(stringResource(android.R.string.ok))
-                }
-            },
-            dismissButton = { TextButton(onClick = { edit = false }) { Text(stringResource(android.R.string.cancel)) } })
     }
 }

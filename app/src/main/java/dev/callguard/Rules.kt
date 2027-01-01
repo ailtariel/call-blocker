@@ -26,7 +26,8 @@ data class Profile(
     val enabled: Set<String> = emptySet(),
     val identify: Boolean = false,
     val online: Boolean = false,
-    val votes: Int = 10
+    val votes: Int = 10,
+    val dualRegion: Boolean = false
 )
 
 data class Config(val active: String, val profiles: List<Profile>, val libraries: List<Library>) {
@@ -64,6 +65,15 @@ object Numbers {
         val compact = input.trim().replace(separators, "")
         if (!compact.startsWith("+") && !compact.startsWith("00") && compact.length < 7) return null
         return expand(compact, region).takeIf { international.matches(it) }
+    }
+
+    fun candidates(input: String, profile: Profile, format: (String, String) -> String?): List<String> {
+        val compact = input.trim().replace(separators, "")
+        val single = normalize(compact, profile.region) ?: return emptyList()
+        if (!profile.dualRegion || compact.startsWith("+") || compact.startsWith("00")) return listOf(single)
+        return Region.entries.mapNotNull { region ->
+            format(compact, region.name)?.takeIf { international.matches(it) && it.startsWith("+" + region.code) }
+        }.distinct()
     }
 
     // Persist local patterns as international patterns to keep shared libraries unambiguous.
@@ -122,16 +132,18 @@ enum class Verdict(val label: String) {
 
 data class Decision(val verdict: Verdict, val detail: String = verdict.label)
 
+fun matchesRule(pattern: String, digits: String): Boolean {
+    val match = Engine.match(pattern.removePrefix("+"), digits)
+    check(match >= 0) { "号码匹配失败" }
+    return match == 1
+}
+
 fun Config.screen(number: String, contact: Boolean, offlineHit: () -> String?): Decision {
     val profile = current
     if (contact && profile.contacts) return Decision(Verdict.ALLOW, "通讯录")
     val digits = number.removePrefix("+")
     fun hit(allow: Boolean) = libraries.firstOrNull { lib ->
-        lib.id in profile.enabled && lib.allow == allow && lib.patterns.any {
-            val match = Engine.match(it.removePrefix("+"), digits)
-            check(match >= 0) { "号码匹配失败" }
-            match == 1
-        }
+        lib.id in profile.enabled && lib.allow == allow && lib.patterns.any { matchesRule(it, digits) }
     }
     val white = hit(true)
     val black = if (white == null) hit(false) else null

@@ -30,7 +30,8 @@ class ScreeningService : CallScreeningService() {
         if (call.callDirection != Call.Details.DIRECTION_INCOMING) return
         val done = AtomicBoolean()
         val handle = call.handle
-        val tail = handle?.schemeSpecificPart?.filter { it.isDigit() }?.takeIf { it.length > 6 }?.takeLast(4)
+        val raw = handle?.takeIf { it.scheme == "tel" }?.schemeSpecificPart?.takeIf { it.isNotBlank() }
+        val time = call.creationTimeMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
         fun finish(result: Result) {
             if (!done.compareAndSet(false, true)) return
             val response = CallResponse.Builder()
@@ -40,12 +41,12 @@ class ScreeningService : CallScreeningService() {
                 else -> Unit
             }
             respondToCall(call, response.build())
-            val message = "••••${tail.orEmpty()}  ·  ${result.action?.label ?: "放行"}  ·  ${result.reason}"
+            val message = "${result.action?.label ?: "放行"}  ·  ${result.reason}"
             pool.execute {
                 try {
-                    Storage.get(this).log(message)
+                    Storage.get(this).log(Event(time, message, raw))
                 } catch (e: Exception) {
-                    Log.e("CallGuard", "Cannot write screening history: ${e.javaClass.simpleName}")
+                    Log.e("call blocker", "Cannot write screening history: ${e.javaClass.simpleName}")
                 }
             }
         }
@@ -61,10 +62,10 @@ class ScreeningService : CallScreeningService() {
             } catch (e: java.io.IOException) {
                 Result(null, "联网查询失败，未拦截")
             } catch (e: LinkageError) {
-                Log.e("CallGuard", "Native engine unavailable: ${e.javaClass.simpleName}")
+                Log.e("call blocker", "Native engine unavailable: ${e.javaClass.simpleName}")
                 Result(null, "规则引擎无法加载")
             } catch (e: Exception) {
-                Log.e("CallGuard", "Screening failed: ${e.javaClass.simpleName}")
+                Log.e("call blocker", "Screening failed: ${e.javaClass.simpleName}")
                 Result(null, "筛选未完成，请检查权限和配置")
             }
             main.post {
@@ -79,8 +80,8 @@ class ScreeningService : CallScreeningService() {
         val db = Storage.get(this)
         val config = db.config()
         val profile = config.current
-        val number = Numbers.normalize(handle.schemeSpecificPart, profile.region)
-            ?: return Result(null, "短号或无法识别的号码")
+        val number = profile.callerNumbers(handle.schemeSpecificPart).singleOrNull()
+            ?: return Result(null, "短号或归属不明，交由系统处理")
         val granted = contactsGranted()
         if (deferToSystem()) return Result(null, "遵循系统勿扰策略")
         val contact = granted && (profile.contacts || profile.online) && isContact(handle)

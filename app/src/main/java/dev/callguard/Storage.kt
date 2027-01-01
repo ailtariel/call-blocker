@@ -17,7 +17,7 @@ private fun Config.encode() = JSONObject().put("active", active)
         JSONObject().put("id", it.id).put("name", it.name).put("region", it.region.name)
             .put("strict", it.strict).put("contacts", it.contacts).put("action", it.action.name)
             .put("enabled", JSONArray(it.enabled)).put("identify", it.identify)
-            .put("online", it.online).put("votes", it.votes)
+            .put("online", it.online).put("votes", it.votes).put("dualRegion", it.dualRegion)
     }))
     .put("libraries", JSONArray(libraries.map {
         JSONObject().put("id", it.id).put("name", it.name).put("allow", it.allow)
@@ -30,7 +30,7 @@ private fun decode(json: String): Config {
         Profile(it.getString("id"), it.getString("name"), Region.valueOf(it.getString("region")),
             it.getBoolean("strict"), it.getBoolean("contacts"), Action.valueOf(it.getString("action")),
             it.getJSONArray("enabled").strings().toSet(), it.getBoolean("identify"),
-            it.getBoolean("online"), it.getInt("votes"))
+            it.getBoolean("online"), it.getInt("votes"), it.optBoolean("dualRegion"))
     }, obj.getJSONArray("libraries").objects {
         Library(it.getString("id"), it.getString("name"), it.getBoolean("allow"),
             it.getJSONArray("patterns").strings())
@@ -38,9 +38,9 @@ private fun decode(json: String): Config {
 }
 
 data class Feed(val count: Int, val ae: Int, val cn: Int, val updated: Long, val version: Long)
-data class Event(val time: Long, val message: String)
+data class Event(val time: Long, val message: String, val number: String?)
 
-class Storage private constructor(context: Context) : SQLiteOpenHelper(context, "screen.db", null, 1) {
+class Storage private constructor(context: Context) : SQLiteOpenHelper(context, "screen.db", null, 2) {
     companion object {
         @Volatile private var instance: Storage? = null
         fun get(context: Context): Storage = instance ?: synchronized(this) {
@@ -55,10 +55,12 @@ class Storage private constructor(context: Context) : SQLiteOpenHelper(context, 
         db.execSQL("INSERT INTO config VALUES(1, ?)", arrayOf(Config.initial().encode()))
         db.execSQL("CREATE TABLE numbers(phone TEXT, source TEXT, votes INTEGER, rating TEXT, PRIMARY KEY(phone, source))")
         db.execSQL("CREATE TABLE feeds(source TEXT PRIMARY KEY, updated INTEGER, version INTEGER)")
-        db.execSQL("CREATE TABLE events(id INTEGER PRIMARY KEY, time INTEGER, message TEXT)")
+        db.execSQL("CREATE TABLE events(id INTEGER PRIMARY KEY, time INTEGER, message TEXT, number TEXT)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) = error("Unsupported database upgrade")
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
+        if (old < 2) db.execSQL("ALTER TABLE events ADD COLUMN number TEXT")
+    }
 
     fun config() = readableDatabase.rawQuery("SELECT data FROM config WHERE id=1", null).use {
         check(it.moveToFirst()) { "未找到配置集" }
@@ -91,13 +93,14 @@ class Storage private constructor(context: Context) : SQLiteOpenHelper(context, 
         Feed(it.getInt(0), it.getInt(1), it.getInt(2), it.getLong(3), it.getLong(4))
     }
 
-    fun log(message: String) {
-        writableDatabase.execSQL("INSERT INTO events(time,message) VALUES(?,?)", arrayOf<Any>(System.currentTimeMillis(), message))
+    fun log(event: Event) {
+        writableDatabase.execSQL("INSERT INTO events(time,message,number) VALUES(?,?,?)",
+            arrayOf(event.time, event.message, event.number))
         writableDatabase.execSQL("DELETE FROM events WHERE id <= (SELECT MAX(id)-100 FROM events)")
     }
 
-    fun events() = readableDatabase.rawQuery("SELECT time,message FROM events ORDER BY id DESC LIMIT 100", null).use {
-        buildList { while (it.moveToNext()) add(Event(it.getLong(0), it.getString(1))) }
+    fun events() = readableDatabase.rawQuery("SELECT time,message,number FROM events ORDER BY id DESC LIMIT 100", null).use {
+        buildList { while (it.moveToNext()) add(Event(it.getLong(0), it.getString(1), it.getString(2))) }
     }
 
     fun clearEvents() { writableDatabase.delete("events", null, null) }

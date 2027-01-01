@@ -27,7 +27,7 @@ class PhoneBlock(context: Context) {
             connection.readTimeout = timeout
             connection.useCaches = false
             connection.setRequestProperty("Authorization", "Bearer ${access.read() ?: throw ProviderError("请先配置 PhoneBlock 令牌")}")
-            connection.setRequestProperty("User-Agent", "CallGuard/${BuildConfig.VERSION_NAME}")
+            connection.setRequestProperty("User-Agent", "call-blocker/${BuildConfig.VERSION_NAME}")
             when (connection.responseCode) {
                 200 -> return connection.inputStream.use(read)
                 401, 403 -> throw ProviderError("PhoneBlock 拒绝访问，请核对令牌和环境")
@@ -80,7 +80,7 @@ class PhoneBlock(context: Context) {
             }
             check(prefs.edit().putLong(stamp, now).commit()) { "同步成功，但无法保存同步时间" }
         } finally {
-            if (!file.delete()) android.util.Log.w("CallGuard", "Cannot remove temporary feed")
+            if (!file.delete()) android.util.Log.w("call blocker", "Cannot remove temporary feed")
         }
     }
 

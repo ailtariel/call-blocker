@@ -46,7 +46,7 @@ jobs:
         if: github.ref_type != 'tag'
         uses: actions/upload-artifact@v4
         with:
-          name: CallGuard-debug
+          name: call-blocker-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       - name: Build update-enabled release
@@ -94,7 +94,7 @@ jobs:
           trap 'rm -f "$keystore"' EXIT
           umask 077
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
-          signed="CallGuard-$GITHUB_REF_NAME.apk"
+          signed="call-blocker-$GITHUB_REF_NAME.apk"
           "$tools/zipalign" -f -P 16 4 app-release-unsigned.apk aligned.apk
           "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
             --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
@@ -106,7 +106,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          signed="CallGuard-$GITHUB_REF_NAME.apk"
+          signed="call-blocker-$GITHUB_REF_NAME.apk"
           gh release create "$GITHUB_REF_NAME" "$signed" "$signed.sha256" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "CallGuard ${GITHUB_REF_NAME#v}" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "call blocker ${GITHUB_REF_NAME#v}" \
             --notes "Android ARM64 APK for $GITHUB_REF_NAME."

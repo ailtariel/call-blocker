@@ -116,8 +116,11 @@ import androidx.compose.ui.unit.sp
     }
     Panel {
         Title("本地号码归属")
-        Choices(Region.entries.map { "${it.label} +${it.code}" }, p.region.ordinal) { edit(p.copy(region = Region.entries[it])) }
-        Note("仅用于未带国际区号的号码。双卡或漫游时建议直接填写国际号码。")
+        Choices(listOf("阿联酋", "中国大陆", "中阿双区"), if (p.dualRegion) 2 else p.region.ordinal) {
+            edit(p.copy(dualRegion = it == 2, region = Region.entries.getOrNull(it) ?: p.region))
+        }
+        Note(if (p.dualRegion) "两张卡共用此配置。带 + 或 00 的号码按国际区号处理，本地号码同时按两地校验。无法确定归属时放行，不联网。"
+            else "仅用于未带国际区号的号码。中阿双卡可选「中阿双区」。")
     }
     Panel {
         Title("遵循系统场景")
@@ -138,7 +141,7 @@ import androidx.compose.ui.unit.sp
             AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(dialog + "配置集") },
                 text = { OutlinedTextField(name, { name = it.take(24) }, label = { Text("不重复的配置名称") }, singleLine = true) },
                 confirmButton = { TextButton(enabled = valid, onClick = {
-                    val fresh = Profile(name = name.trim(), region = p.region)
+                    val fresh = Profile(name = name.trim(), region = p.region, dualRegion = p.dualRegion)
                     val next = when (dialog) {
                         "改名" -> config.edit(p.copy(name = fresh.name))
                         "复制" -> config.copy(active = fresh.id, profiles = config.profiles + p.copy(id = fresh.id, name = fresh.name))
